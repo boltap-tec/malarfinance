@@ -4,6 +4,7 @@ import {
   repo, appendInterestRows, appendDepositInterest, appendOtherFinanceInterest,
   markCustomerPostedUpto, markDepositPostedUpto, markOtherFinancePostedUpto,
   appendPostingLog, getSettings, resetWriteError, getWriteError, source, isRepayInterest,
+  getReviewRules, type ReviewRules,
 } from '../data/repository'
 import { useApp, financeFilter, canEdit } from '../store/app'
 import { previewPosting, computeInterest, distributeRounding, resumeFrom } from '../lib/interestEngine'
@@ -127,30 +128,30 @@ export default function Interest() {
     return items.map(x => ({ ...x, p: { ...x.p, interest: rounded.get(x) ?? x.p.interest } })).filter(x => x.p.interest > 0)
   }, [f, from, to, posted])
 
-  // Customers to check before posting (rules in Settings, 0 = off): total
-  // outstanding at or below the limit, or any active loan's rate above the limit
-  // (a Per_Month rate is compared as its per-day equivalent, ÷ 30).
+  // Customers to check before posting, using each customer's OWN finance's rules
+  // (Settings → Check before posting, per finance; 0 / off = rule off): total
+  // outstanding at or below the limit, any active loan's rate above the limit
+  // (a Per_Month rate is compared as its per-day equivalent, ÷ 30), or any
+  // active loan with no partner. With "All finances" each finance keeps its own.
   const review = useMemo(() => {
-    const maxOut = num(settings.reviewMaxOutstanding)
-    const maxRate = num(settings.reviewMaxRatePerDay)
-    const checkPartner = settings.reviewNoPartner
-    if (maxOut <= 0 && maxRate <= 0 && !checkPartner) return []
     const dayRate = (l: Loan) => l.Interest_Type === 'Per_Month' ? num(l.Interest_Per_Month_Per_Lakh) / 30 : num(l.Interest_Per_day_Per_Lakh)
     const active = repo.loans(f).filter(l => (l.Loan_Status ?? '').toLowerCase() === 'active')
     return [...groupBy(custPreview, p => p.loan.Customer_STL_NO ?? '').entries()].flatMap(([stl, ps]) => {
+      const finance = ps[0].loan.Finance_Name ?? ''
+      const rules = getReviewRules(finance)
       const loans = active.filter(l => l.Customer_STL_NO === stl)
       const outstanding = loans.reduce((s, l) => s + num(l.Outstand_Amount), 0)
-      const highRate = maxRate > 0 ? loans.filter(l => dayRate(l) > maxRate) : []
-      const small = maxOut > 0 && outstanding <= maxOut
-      const noPartner = checkPartner ? loans.filter(l => !l.Referred_Partner) : []
+      const highRate = rules.maxRatePerDay > 0 ? loans.filter(l => dayRate(l) > rules.maxRatePerDay) : []
+      const small = rules.maxOutstanding > 0 && outstanding <= rules.maxOutstanding
+      const noPartner = rules.noPartner ? loans.filter(l => !l.Referred_Partner) : []
       if (!small && highRate.length === 0 && noPartner.length === 0) return []
       return [{
-        stl, name: ps[0].loan.Customer_Name ?? '', outstanding, small, highRate, noPartner,
+        stl, name: ps[0].loan.Customer_Name ?? '', finance, rules, outstanding, small, highRate, noPartner,
         interest: ps.reduce((s, p) => s + p.interest, 0),
         dayRate,
       }]
     }).sort((a, b) => b.highRate.length - a.highRate.length || b.noPartner.length - a.noPartner.length || String(a.stl).localeCompare(String(b.stl), undefined, { numeric: true }))
-  }, [custPreview, f, settings.reviewMaxOutstanding, settings.reviewMaxRatePerDay, settings.reviewNoPartner])
+  }, [custPreview, f])
   const [reviewed, setReviewed] = useState(false)
   // A different finance/month is a different list — tick it again.
   useEffect(() => { setReviewed(false) }, [scope, month])
@@ -322,7 +323,7 @@ export default function Interest() {
       ) : (
         <div className="space-y-4">
           {needsReview && (
-            <ReviewList rows={review} maxOut={num(settings.reviewMaxOutstanding)} maxRate={num(settings.reviewMaxRatePerDay)} noPartner={settings.reviewNoPartner} reviewed={reviewed} onReviewed={setReviewed} />
+            <ReviewList rows={review} scope={scope} reviewed={reviewed} onReviewed={setReviewed} />
           )}
           <CustomerInterestByPartner preview={custPreview} total={custTotal} />
           <Section title="Deposit interest" total={depTotal} rows={depPreview.map(x => ({ a: x.d.Deposit_No, b: x.d.Depositer_Name, days: x.p.noOfDays, amt: x.p.interest }))} />
@@ -524,19 +525,23 @@ function CustomerInterestByPartner({ preview, total }: { preview: { loan: Loan; 
 
 // Customers matching the Settings → "Check before posting" rules, shown above the
 // run. Posting stays locked until the MD ticks that they've checked them.
-interface ReviewRow { stl: string; name: string; outstanding: number; small: boolean; highRate: Loan[]; noPartner: Loan[]; interest: number; dayRate: (l: Loan) => number }
-function ReviewList({ rows, maxOut, maxRate, noPartner, reviewed, onReviewed }: { rows: ReviewRow[]; maxOut: number; maxRate: number; noPartner: boolean; reviewed: boolean; onReviewed: (v: boolean) => void }) {
-  const rules = [
-    maxOut > 0 && `total outstanding up to ${inr(maxOut)}`,
-    maxRate > 0 && `a loan rate above ₹${maxRate} / lakh / day`,
-    noPartner && 'an active loan with no partner',
-  ].filter(Boolean).join(', or ')
+interface ReviewRow { stl: string; name: string; finance: string; rules: ReviewRules; outstanding: number; small: boolean; highRate: Loan[]; noPartner: Loan[]; interest: number; dayRate: (l: Loan) => number }
+function ReviewList({ rows, scope, reviewed, onReviewed }: { rows: ReviewRow[]; scope: string; reviewed: boolean; onReviewed: (v: boolean) => void }) {
+  // One finance → spell out its rules; all finances → each uses its own.
+  const one = scope === 'ALL' ? null : getReviewRules(scope)
+  const rules = one
+    ? [
+        one.maxOutstanding > 0 && `total outstanding up to ${inr(one.maxOutstanding)}`,
+        one.maxRatePerDay > 0 && `a loan rate above ₹${one.maxRatePerDay} / lakh / day`,
+        one.noPartner && 'an active loan with no partner',
+      ].filter(Boolean).join(', or ')
+    : `each finance’s own rules`
   return (
     <Card className="!p-0 overflow-hidden ring-1 ring-amber-500/40">
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
         <div>
           <h3 className="font-semibold text-amber-300">Check before posting</h3>
-          <p className="text-xs text-slate-400">Customers with {rules}. Change these rules in Settings.</p>
+          <p className="text-xs text-slate-400">{one ? `Customers with ${rules}` : `Customers matching ${rules}`}. Change the rules per finance in Settings.</p>
         </div>
         <Badge tone="amber">{rows.length} customers</Badge>
       </div>
@@ -552,7 +557,7 @@ function ReviewList({ rows, maxOut, maxRate, noPartner, reviewed, onReviewed }: 
                 <Td className="font-medium text-brand-300">{r.stl}</Td>
                 <Td right className={r.small ? 'text-amber-300' : 'text-slate-300'}>{inr(r.outstanding)}</Td>
                 <Td className="text-xs">
-                  {r.small && <div className="text-amber-300">Outstanding ≤ {inr(maxOut)}</div>}
+                  {r.small && <div className="text-amber-300">Outstanding ≤ {inr(r.rules.maxOutstanding)}</div>}
                   {r.highRate.map(l => (
                     <div key={l.Loan_No} className="text-rose-300">
                       {l.Loan_No}: ₹{Math.round(r.dayRate(l) * 100) / 100} / lakh / day{l.Interest_Type === 'Per_Month' ? ` (₹${num(l.Interest_Per_Month_Per_Lakh)} / month)` : ''} on {inr(num(l.Outstand_Amount))}

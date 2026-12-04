@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Settings as Cog, RotateCcw, Check, ListChecks, Tags, X, Plus, Boxes, Download, CloudUpload, MessageCircle, Wrench } from 'lucide-react'
 import {
-  repo, getSettings, setSettings, revokeInterestForMonth, isRepayInterest, updateFinance, renumberCodes,
+  repo, getSettings, setSettings, getReviewRules, setReviewRules, revokeInterestForMonth, isRepayInterest, updateFinance, renumberCodes,
   getMandatory, setMandatory, FORM_FIELDS, MAND_LOCKED, type FormKind, type MandatoryConfig,
   getLedgerCategories, setLedgerCategories, type LedgerCategories,
   datasetSnapshot, reconcileBalances, fixFinancePrefixes,
@@ -32,10 +32,18 @@ export default function Settings() {
   const [perMemberComm, setPerMemberComm] = useState(s0.chitPerMemberCommission)
   const [paymentNote, setPaymentNote] = useState(s0.paymentNote)
   const [noteSaved, setNoteSaved] = useState(false)
-  const [reviewOut, setReviewOut] = useState(String(s0.reviewMaxOutstanding))
-  const [reviewRate, setReviewRate] = useState(String(s0.reviewMaxRatePerDay))
+  // "Check before posting" rules, per finance (like the cut-over above).
+  const firstFinance = repo.finances()[0]?.Finance_Name ?? ''
+  const [reviewFinance, setReviewFinance] = useState(firstFinance)
+  const r0 = getReviewRules(firstFinance)
+  const [reviewOut, setReviewOut] = useState(String(r0.maxOutstanding))
+  const [reviewRate, setReviewRate] = useState(String(r0.maxRatePerDay))
+  const [reviewNoPartner, setReviewNoPartner] = useState(r0.noPartner)
   const [reviewSaved, setReviewSaved] = useState(false)
-  const [reviewNoPartner, setReviewNoPartner] = useState(s0.reviewNoPartner)
+  function pickReviewFinance(name: string) {
+    const r = getReviewRules(name)
+    setReviewFinance(name); setReviewOut(String(r.maxOutstanding)); setReviewRate(String(r.maxRatePerDay)); setReviewNoPartner(r.noPartner); setReviewSaved(false)
+  }
 
   function updateCats(kind: keyof LedgerCategories, next: string[]) {
     const updated = { ...cats, [kind]: next }
@@ -187,10 +195,16 @@ export default function Settings() {
           </div>
 
           <div className="mt-4 border-t border-slate-800 pt-4">
-            <span className="label">Check before posting</span>
+            <span className="label">Check before posting <span className="text-slate-500">· per finance</span></span>
             <p className="mt-0.5 mb-2 text-xs text-slate-500">
-              The Interest posting screen lists customers who match any rule, for you to check before you post. Set an amount to 0 (or untick) to turn that rule off.
+              The Interest posting screen lists this finance’s customers who match any rule, for you to check before you post. Set an amount to 0 (or untick) to turn that rule off.
             </p>
+            <label className="mb-3 block max-w-xs">
+              <span className="label">Finance</span>
+              <select className="input mt-1" value={reviewFinance} onChange={e => pickReviewFinance(e.target.value)}>
+                {repo.finances().map(f => <option key={f.Finance_Name} value={f.Finance_Name}>{f.Finance_Name}</option>)}
+              </select>
+            </label>
             <div className="grid grid-cols-2 gap-3">
               <label className="block">
                 <span className="label">Total outstanding up to (₹)</span>
@@ -205,8 +219,8 @@ export default function Settings() {
               <input type="checkbox" className="accent-brand-500" checked={reviewNoPartner} onChange={e => { setReviewNoPartner(e.target.checked); setReviewSaved(false) }} />
               Active loan with no referred partner
             </label>
-            <button className="btn-ghost mt-3" onClick={() => { setSettings({ reviewMaxOutstanding: Math.max(0, num(reviewOut)), reviewMaxRatePerDay: Math.max(0, num(reviewRate)), reviewNoPartner }); setReviewSaved(true) }}>
-              {reviewSaved ? <><Check size={15} /> Saved</> : 'Save rules'}
+            <button className="btn-ghost mt-3" disabled={!reviewFinance} onClick={() => { setReviewRules(reviewFinance, { maxOutstanding: Math.max(0, num(reviewOut)), maxRatePerDay: Math.max(0, num(reviewRate)), noPartner: reviewNoPartner }); setReviewSaved(true) }}>
+              {reviewSaved ? <><Check size={15} /> Saved {reviewFinance}</> : `Save ${reviewFinance || 'finance'} rules`}
             </button>
           </div>
         </Card>

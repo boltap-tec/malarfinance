@@ -1634,17 +1634,28 @@ export interface AppSettings {
   chitMultipleTakersPerMonth: boolean  // allow more than one member to take a chit in the same month
   chitPerMemberCommission: boolean     // use each member's own commission % when they take (instead of the chit-wide %)
   paymentNote: string                  // UPI / bank details appended to WhatsApp messages
-  // Interest-posting review list: customers shown for a check before a run.
-  // 0 turns a rule off.
-  reviewMaxOutstanding: number         // customer's total outstanding ≤ this (₹)
-  reviewMaxRatePerDay: number          // any loan's rate > this (₹ per lakh per day)
-  reviewNoPartner: boolean             // any active loan with no referred partner
+  // Interest-posting review list ("Check before posting"), per finance name.
+  // A finance with no entry uses REVIEW_DEFAULTS.
+  reviewRules: Record<string, ReviewRules>
 }
+// Customers shown for a check before an interest run. 0 / false turns a rule off.
+export interface ReviewRules {
+  maxOutstanding: number               // customer's total outstanding ≤ this (₹)
+  maxRatePerDay: number                // any loan's rate > this (₹ per lakh per day)
+  noPartner: boolean                   // any active loan with no referred partner
+}
+export const REVIEW_DEFAULTS: ReviewRules = { maxOutstanding: 50000, maxRatePerDay: 70, noPartner: true }
 const SETTINGS_DEFAULTS: AppSettings = {
   postingAnyDate: false, dataLoadedDate: '', lastPostedDate: '',
   chitMultipleTakersPerMonth: false, chitPerMemberCommission: false,
   paymentNote: '',
-  reviewMaxOutstanding: 50000, reviewMaxRatePerDay: 70, reviewNoPartner: true,
+  reviewRules: {},
+}
+export function getReviewRules(finance: string): ReviewRules {
+  return { ...REVIEW_DEFAULTS, ...(getSettings().reviewRules?.[finance] ?? {}) }
+}
+export function setReviewRules(finance: string, rules: ReviewRules): void {
+  setSettings({ reviewRules: { ...(getSettings().reviewRules ?? {}), [finance]: rules } })
 }
 const SETTINGS_KEY = 'arul-finance:settings:v1'
 export function getSettings(): AppSettings {

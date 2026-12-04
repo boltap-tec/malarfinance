@@ -1638,13 +1638,14 @@ export interface AppSettings {
   // A finance with no entry uses REVIEW_DEFAULTS.
   reviewRules: Record<string, ReviewRules>
 }
-// Customers shown for a check before an interest run. 0 / false turns a rule off.
+// Customers shown for a check before an interest run. Every rule is OPTIONAL:
+// 0 / false (the default, i.e. left blank in Settings) means no check.
 export interface ReviewRules {
-  maxOutstanding: number               // customer's total outstanding ≤ this (₹)
-  maxRatePerDay: number                // any loan's rate > this (₹ per lakh per day)
+  maxOutstanding: number               // customer's total outstanding ≤ this (₹); 0 = no check
+  maxRatePerDay: number                // any loan's rate > this (₹ per lakh per day); 0 = no check
   noPartner: boolean                   // any active loan with no referred partner
 }
-export const REVIEW_DEFAULTS: ReviewRules = { maxOutstanding: 50000, maxRatePerDay: 70, noPartner: true }
+export const REVIEW_DEFAULTS: ReviewRules = { maxOutstanding: 0, maxRatePerDay: 0, noPartner: false }
 const SETTINGS_DEFAULTS: AppSettings = {
   postingAnyDate: false, dataLoadedDate: '', lastPostedDate: '',
   chitMultipleTakersPerMonth: false, chitPerMemberCommission: false,

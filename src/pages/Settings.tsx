@@ -36,13 +36,13 @@ export default function Settings() {
   const firstFinance = repo.finances()[0]?.Finance_Name ?? ''
   const [reviewFinance, setReviewFinance] = useState(firstFinance)
   const r0 = getReviewRules(firstFinance)
-  const [reviewOut, setReviewOut] = useState(String(r0.maxOutstanding))
-  const [reviewRate, setReviewRate] = useState(String(r0.maxRatePerDay))
+  const [reviewOut, setReviewOut] = useState(r0.maxOutstanding > 0 ? String(r0.maxOutstanding) : '')
+  const [reviewRate, setReviewRate] = useState(r0.maxRatePerDay > 0 ? String(r0.maxRatePerDay) : '')
   const [reviewNoPartner, setReviewNoPartner] = useState(r0.noPartner)
   const [reviewSaved, setReviewSaved] = useState(false)
   function pickReviewFinance(name: string) {
     const r = getReviewRules(name)
-    setReviewFinance(name); setReviewOut(String(r.maxOutstanding)); setReviewRate(String(r.maxRatePerDay)); setReviewNoPartner(r.noPartner); setReviewSaved(false)
+    setReviewFinance(name); setReviewOut(r.maxOutstanding > 0 ? String(r.maxOutstanding) : ''); setReviewRate(r.maxRatePerDay > 0 ? String(r.maxRatePerDay) : ''); setReviewNoPartner(r.noPartner); setReviewSaved(false)
   }
 
   function updateCats(kind: keyof LedgerCategories, next: string[]) {
@@ -197,7 +197,7 @@ export default function Settings() {
           <div className="mt-4 border-t border-slate-800 pt-4">
             <span className="label">Check before posting <span className="text-slate-500">· per finance</span></span>
             <p className="mt-0.5 mb-2 text-xs text-slate-500">
-              The Interest posting screen lists this finance’s customers who match any rule, for you to check before you post. Set an amount to 0 (or untick) to turn that rule off.
+              Optional. Fill in only the checks this finance needs — the Interest posting screen then lists its customers who match, for you to check before you post. A blank field (or unticked box) means no check.
             </p>
             <label className="mb-3 block max-w-xs">
               <span className="label">Finance</span>
@@ -208,11 +208,11 @@ export default function Settings() {
             <div className="grid grid-cols-2 gap-3">
               <label className="block">
                 <span className="label">Total outstanding up to (₹)</span>
-                <input type="number" min={0} className="input mt-1" value={reviewOut} onChange={e => { setReviewOut(e.target.value); setReviewSaved(false) }} />
+                <input type="number" min={0} className="input mt-1" placeholder="No check" value={reviewOut} onChange={e => { setReviewOut(e.target.value); setReviewSaved(false) }} />
               </label>
               <label className="block">
                 <span className="label">Rate above (₹ / lakh / day)</span>
-                <input type="number" min={0} className="input mt-1" value={reviewRate} onChange={e => { setReviewRate(e.target.value); setReviewSaved(false) }} />
+                <input type="number" min={0} className="input mt-1" placeholder="No check" value={reviewRate} onChange={e => { setReviewRate(e.target.value); setReviewSaved(false) }} />
               </label>
             </div>
             <label className="mt-3 flex cursor-pointer items-center gap-2 text-sm text-slate-200">

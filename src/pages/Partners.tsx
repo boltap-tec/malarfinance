@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Users2, Plus, Pencil, Trash2 } from 'lucide-react'
-import { repo, addPartner, updatePartner, deletePartner, financePrefix } from '../data/repository'
+import { repo, addPartner, updatePartner, deletePartner, financePrefix, interestPartnerOf } from '../data/repository'
 import { useApp, financeFilter, canEdit } from '../store/app'
 import { PageHeader, Card, StatCard, Th, Td, EmptyState, Modal, Field } from '../components/ui'
 import { phone, inr, num } from '../lib/format'
@@ -25,7 +25,7 @@ export default function Partners() {
     const totals: Record<string, { loan: number; interest: number }> = {}
     for (const p of list) {
       const loan = loans.filter(l => l.Referred_Partner === p.Partner_ID).reduce((s, l) => s + num(l.Outstand_Amount), 0)
-      const int = interest.filter(i => i.Referred_Partner === p.Partner_ID).reduce((s, i) => s + num(i.Interest_Pending), 0)
+      const int = interest.filter(i => interestPartnerOf(i) === p.Partner_ID).reduce((s, i) => s + num(i.Interest_Pending), 0)
       totals[p.Partner_ID] = { loan, interest: int }
     }
     // Group active partners (still carrying outstanding loan or interest) first,

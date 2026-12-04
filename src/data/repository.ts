@@ -61,6 +61,25 @@ function partnerLoanNos(): Set<string> {
   return new Set((db.Loan_Processing ?? []).filter(l => l.Referred_Partner === pid).map(l => l.Loan_No))
 }
 
+// The partner a customer-interest row belongs to. Monthly posting writes ONE
+// row per customer (Loan_No blank when they have several loans) and stores a
+// Referred_Partner only when every loan agreed at posting time — so a loan
+// whose partner was missing then leaves the row partner-less forever. Resolve
+// it the way the Customer Interest screen groups rows: the row's own partner,
+// else its loan's partner, else the customer's sole partner across their loans.
+export function interestPartnerOf(i: InterestRow): string | undefined {
+  if (i.Referred_Partner) return i.Referred_Partner
+  const loans = db.Loan_Processing ?? []
+  if (i.Loan_No) {
+    const l = loans.find(x => x.Loan_No === i.Loan_No)
+    if (l) return l.Referred_Partner || undefined
+  }
+  const pids = new Set(loans
+    .filter(l => l.Customer_STL_NO === i.Customer_STL_NO && (!i.Finance_Name || l.Finance_Name === i.Finance_Name) && l.Referred_Partner)
+    .map(l => l.Referred_Partner as string))
+  return pids.size === 1 ? [...pids][0] : undefined
+}
+
 function persist() {
   if (isSupabaseConfigured) return // don't cache Supabase data locally
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(db)) } catch { /* quota */ }
@@ -170,7 +189,7 @@ export const repo = {
     let list = (db.Interest_Details ?? []).filter(i => !finance || i.Finance_Name === finance)
     if (viewer?.role === 'partner') {
       const nos = partnerLoanNos()
-      list = list.filter(i => nos.has(String(i.Loan_No)))
+      list = list.filter(i => nos.has(String(i.Loan_No)) || interestPartnerOf(i) === viewer!.partnerId)
     }
     return list
   },

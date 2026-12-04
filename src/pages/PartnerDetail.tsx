@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, Phone, Mail, HandCoins, Percent, Share2, Building2, Users } from 'lucide-react'
-import { repo } from '../data/repository'
+import { repo, interestPartnerOf } from '../data/repository'
 import { accrueOnRepaidPrincipal, type DebtLine } from '../lib/interestEngine'
 import { PageHeader, Card, StatCard, Badge, statusTone, Th, Td, EmptyState } from '../components/ui'
 import ReminderButton from '../components/ReminderButton'
@@ -19,7 +19,7 @@ export default function PartnerDetail() {
     const partner = repo.partners().find(p => p.Partner_ID === pid)
     const fin = partner?.Finance_Name
     const loans = repo.loans(fin).filter(l => l.Referred_Partner === pid)
-    const interest = repo.interest(fin).filter(i => i.Referred_Partner === pid)
+    const interest = repo.interest(fin).filter(i => interestPartnerOf(i) === pid)
     // "till previous month" = every month strictly before the current one.
     const now = new Date()
     const curKey = now.getFullYear() * 100 + (now.getMonth() + 1)

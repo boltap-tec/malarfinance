@@ -1652,11 +1652,40 @@ const SETTINGS_DEFAULTS: AppSettings = {
   paymentNote: '',
   reviewRules: {},
 }
+// The rules live on the finance's own Finance_Details row (synced to every
+// device). Before a finance's rules are saved there, fall back to the older
+// browser-only copy in local settings, else no checks.
 export function getReviewRules(finance: string): ReviewRules {
+  const f = (db.Finance_Details ?? []).find(x => x.Finance_Name === finance)
+  if (f && (f.Review_Max_Outstanding != null || f.Review_Max_Rate_Per_Day != null || f.Review_No_Partner != null)) {
+    return {
+      maxOutstanding: Math.max(0, num(f.Review_Max_Outstanding)),
+      maxRatePerDay: Math.max(0, num(f.Review_Max_Rate_Per_Day)),
+      noPartner: !!f.Review_No_Partner,
+    }
+  }
   return { ...REVIEW_DEFAULTS, ...(getSettings().reviewRules?.[finance] ?? {}) }
 }
-export function setReviewRules(finance: string, rules: ReviewRules): void {
-  setSettings({ reviewRules: { ...(getSettings().reviewRules ?? {}), [finance]: rules } })
+// Save a finance's rules to the database. Returns an error message if the write
+// was rejected (e.g. phase23_review_rules.sql not run yet), else ''.
+export async function setReviewRules(finance: string, rules: ReviewRules): Promise<string> {
+  resetWriteError()
+  const before = (db.Finance_Details ?? []).find(x => x.Finance_Name === finance)
+  await updateFinance(finance, {
+    Review_Max_Outstanding: rules.maxOutstanding,
+    Review_Max_Rate_Per_Day: rules.maxRatePerDay,
+    Review_No_Partner: rules.noPartner,
+  })
+  const err = source.mode === 'supabase' ? getWriteError() : ''
+  if (err) {
+    // Not stored — undo the in-memory change so the screen doesn't pretend it is.
+    if (before) db.Finance_Details = (db.Finance_Details ?? []).map(x => x.Finance_Name === finance ? before : x)
+    return err
+  }
+  // The database copy now wins; drop the old browser-only copy for this finance.
+  const local = { ...(getSettings().reviewRules ?? {}) }
+  if (finance in local) { delete local[finance]; setSettings({ reviewRules: local }) }
+  return ''
 }
 const SETTINGS_KEY = 'arul-finance:settings:v1'
 export function getSettings(): AppSettings {

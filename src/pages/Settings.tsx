@@ -40,9 +40,19 @@ export default function Settings() {
   const [reviewRate, setReviewRate] = useState(r0.maxRatePerDay > 0 ? String(r0.maxRatePerDay) : '')
   const [reviewNoPartner, setReviewNoPartner] = useState(r0.noPartner)
   const [reviewSaved, setReviewSaved] = useState(false)
+  const [reviewErr, setReviewErr] = useState('')
+  const [reviewBusy, setReviewBusy] = useState(false)
   function pickReviewFinance(name: string) {
     const r = getReviewRules(name)
-    setReviewFinance(name); setReviewOut(r.maxOutstanding > 0 ? String(r.maxOutstanding) : ''); setReviewRate(r.maxRatePerDay > 0 ? String(r.maxRatePerDay) : ''); setReviewNoPartner(r.noPartner); setReviewSaved(false)
+    setReviewFinance(name); setReviewOut(r.maxOutstanding > 0 ? String(r.maxOutstanding) : ''); setReviewRate(r.maxRatePerDay > 0 ? String(r.maxRatePerDay) : ''); setReviewNoPartner(r.noPartner); setReviewSaved(false); setReviewErr('')
+  }
+  async function saveReviewRules() {
+    if (!reviewFinance) return
+    setReviewBusy(true)
+    try {
+      const err = await setReviewRules(reviewFinance, { maxOutstanding: Math.max(0, num(reviewOut)), maxRatePerDay: Math.max(0, num(reviewRate)), noPartner: reviewNoPartner })
+      setReviewErr(err); setReviewSaved(!err)
+    } finally { setReviewBusy(false) }
   }
 
   function updateCats(kind: keyof LedgerCategories, next: string[]) {
@@ -219,9 +229,15 @@ export default function Settings() {
               <input type="checkbox" className="accent-brand-500" checked={reviewNoPartner} onChange={e => { setReviewNoPartner(e.target.checked); setReviewSaved(false) }} />
               Active loan with no referred partner
             </label>
-            <button className="btn-ghost mt-3" disabled={!reviewFinance} onClick={() => { setReviewRules(reviewFinance, { maxOutstanding: Math.max(0, num(reviewOut)), maxRatePerDay: Math.max(0, num(reviewRate)), noPartner: reviewNoPartner }); setReviewSaved(true) }}>
+            <button className="btn-ghost mt-3" disabled={!reviewFinance || reviewBusy} onClick={saveReviewRules}>
               {reviewSaved ? <><Check size={15} /> Saved {reviewFinance}</> : `Save ${reviewFinance || 'finance'} rules`}
             </button>
+            {reviewErr && (
+              <div className="mt-3 rounded-xl bg-rose-500/10 px-3 py-2 text-xs text-rose-300 ring-1 ring-rose-500/30">
+                <b>Not saved to the database.</b> Run <code>supabase/phase23_review_rules.sql</code> in the Supabase SQL editor, then save again.
+                <div className="mt-1 font-mono text-rose-400/80">{reviewErr}</div>
+              </div>
+            )}
           </div>
         </Card>
 

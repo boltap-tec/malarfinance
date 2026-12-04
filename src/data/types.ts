@@ -13,6 +13,11 @@ export interface Finance {
   MD_Name?: string
   PIN?: string               // MD login PIN for this finance's phone; default '1234'
   Interest_Posted_Upto?: string  // per-finance interest cut-over: the fallback posted-till for this finance's entities that have no own Interest_Posted_Upto yet. Replaces the old single global setting so finances post independently.
+  // "Check before posting" rules for this finance (phase23_review_rules.sql).
+  // Optional: null / 0 / false = no check.
+  Review_Max_Outstanding?: number | null   // list customers with total outstanding ≤ this (₹)
+  Review_Max_Rate_Per_Day?: number | null  // list customers with a loan rate above this (₹ / lakh / day)
+  Review_No_Partner?: boolean | null       // list customers with an active loan that has no partner
 }
 
 export interface Partner {

@@ -32,6 +32,9 @@ export default function Settings() {
   const [perMemberComm, setPerMemberComm] = useState(s0.chitPerMemberCommission)
   const [paymentNote, setPaymentNote] = useState(s0.paymentNote)
   const [noteSaved, setNoteSaved] = useState(false)
+  const [reviewOut, setReviewOut] = useState(String(s0.reviewMaxOutstanding))
+  const [reviewRate, setReviewRate] = useState(String(s0.reviewMaxRatePerDay))
+  const [reviewSaved, setReviewSaved] = useState(false)
 
   function updateCats(kind: keyof LedgerCategories, next: string[]) {
     const updated = { ...cats, [kind]: next }
@@ -179,6 +182,26 @@ export default function Settings() {
             </div>
             <button className="btn-ghost mt-3" onClick={saveCutover}>
               {cutSaved ? <><Check size={15} /> Saved {cutFinance}</> : `Save ${cutFinance || 'finance'} cut-over`}
+            </button>
+          </div>
+
+          <div className="mt-4 border-t border-slate-800 pt-4">
+            <span className="label">Check before posting</span>
+            <p className="mt-0.5 mb-2 text-xs text-slate-500">
+              The Interest posting screen lists customers who match either rule, for you to check before you post. Set a rule to 0 to turn it off.
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block">
+                <span className="label">Total outstanding up to (₹)</span>
+                <input type="number" min={0} className="input mt-1" value={reviewOut} onChange={e => { setReviewOut(e.target.value); setReviewSaved(false) }} />
+              </label>
+              <label className="block">
+                <span className="label">Rate above (₹ / lakh / day)</span>
+                <input type="number" min={0} className="input mt-1" value={reviewRate} onChange={e => { setReviewRate(e.target.value); setReviewSaved(false) }} />
+              </label>
+            </div>
+            <button className="btn-ghost mt-3" onClick={() => { setSettings({ reviewMaxOutstanding: Math.max(0, num(reviewOut)), reviewMaxRatePerDay: Math.max(0, num(reviewRate)) }); setReviewSaved(true) }}>
+              {reviewSaved ? <><Check size={15} /> Saved</> : 'Save rules'}
             </button>
           </div>
         </Card>

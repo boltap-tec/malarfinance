@@ -127,6 +127,33 @@ export default function Interest() {
     return items.map(x => ({ ...x, p: { ...x.p, interest: rounded.get(x) ?? x.p.interest } })).filter(x => x.p.interest > 0)
   }, [f, from, to, posted])
 
+  // Customers to check before posting (rules in Settings, 0 = off): total
+  // outstanding at or below the limit, or any active loan's rate above the limit
+  // (a Per_Month rate is compared as its per-day equivalent, ÷ 30).
+  const review = useMemo(() => {
+    const maxOut = num(settings.reviewMaxOutstanding)
+    const maxRate = num(settings.reviewMaxRatePerDay)
+    if (maxOut <= 0 && maxRate <= 0) return []
+    const dayRate = (l: Loan) => l.Interest_Type === 'Per_Month' ? num(l.Interest_Per_Month_Per_Lakh) / 30 : num(l.Interest_Per_day_Per_Lakh)
+    const active = repo.loans(f).filter(l => (l.Loan_Status ?? '').toLowerCase() === 'active')
+    return [...groupBy(custPreview, p => p.loan.Customer_STL_NO ?? '').entries()].flatMap(([stl, ps]) => {
+      const loans = active.filter(l => l.Customer_STL_NO === stl)
+      const outstanding = loans.reduce((s, l) => s + num(l.Outstand_Amount), 0)
+      const highRate = maxRate > 0 ? loans.filter(l => dayRate(l) > maxRate) : []
+      const small = maxOut > 0 && outstanding <= maxOut
+      if (!small && highRate.length === 0) return []
+      return [{
+        stl, name: ps[0].loan.Customer_Name ?? '', outstanding, small, highRate,
+        interest: ps.reduce((s, p) => s + p.interest, 0),
+        dayRate,
+      }]
+    }).sort((a, b) => b.highRate.length - a.highRate.length || String(a.stl).localeCompare(String(b.stl), undefined, { numeric: true }))
+  }, [custPreview, f, settings.reviewMaxOutstanding, settings.reviewMaxRatePerDay])
+  const [reviewed, setReviewed] = useState(false)
+  // A different finance/month is a different list — tick it again.
+  useEffect(() => { setReviewed(false) }, [scope, month])
+  const needsReview = review.length > 0 && !alreadyPosted && posted === null
+
   const custTotal = custPreview.reduce((s, p) => s + p.interest, 0)
   const depTotal = depPreview.reduce((s, x) => s + x.p.interest, 0)
   const othTotal = othPreview.reduce((s, x) => s + x.p.interest, 0)
@@ -260,7 +287,8 @@ export default function Interest() {
             <p className="mt-1">{from} → {to}</p>
           </div>
           <div className="flex-1" />
-          <button className="btn-primary" onClick={postAll} disabled={count === 0 || !monthEndOk || alreadyPosted}>
+          <button className="btn-primary" onClick={postAll} disabled={count === 0 || !monthEndOk || alreadyPosted || (needsReview && !reviewed)}
+            title={needsReview && !reviewed ? 'Tick "I have checked these customers" below first' : undefined}>
             <Zap size={16} /> Post all interest
           </button>
         </div>
@@ -291,6 +319,9 @@ export default function Interest() {
         <EmptyState title="Nothing to post in this window" hint="Adjust the dates, or interest for this period is already posted." />
       ) : (
         <div className="space-y-4">
+          {needsReview && (
+            <ReviewList rows={review} maxOut={num(settings.reviewMaxOutstanding)} maxRate={num(settings.reviewMaxRatePerDay)} reviewed={reviewed} onReviewed={setReviewed} />
+          )}
           <CustomerInterestByPartner preview={custPreview} total={custTotal} />
           <Section title="Deposit interest" total={depTotal} rows={depPreview.map(x => ({ a: x.d.Deposit_No, b: x.d.Depositer_Name, days: x.p.noOfDays, amt: x.p.interest }))} />
           <Section title="Other-finance interest" total={othTotal} rows={othPreview.map(x => ({ a: x.o.Loan_No, b: x.o.Loan_bought_Finance_Name, days: x.p.noOfDays, amt: x.p.interest }))} />
@@ -485,6 +516,56 @@ function CustomerInterestByPartner({ preview, total }: { preview: { loan: Loan; 
           </tbody>
         </table>
       </div>
+    </Card>
+  )
+}
+
+// Customers matching the Settings → "Check before posting" rules, shown above the
+// run. Posting stays locked until the MD ticks that they've checked them.
+interface ReviewRow { stl: string; name: string; outstanding: number; small: boolean; highRate: Loan[]; interest: number; dayRate: (l: Loan) => number }
+function ReviewList({ rows, maxOut, maxRate, reviewed, onReviewed }: { rows: ReviewRow[]; maxOut: number; maxRate: number; reviewed: boolean; onReviewed: (v: boolean) => void }) {
+  const rules = [
+    maxOut > 0 && `total outstanding up to ${inr(maxOut)}`,
+    maxRate > 0 && `a loan rate above ₹${maxRate} / lakh / day`,
+  ].filter(Boolean).join(' or ')
+  return (
+    <Card className="!p-0 overflow-hidden ring-1 ring-amber-500/40">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+        <div>
+          <h3 className="font-semibold text-amber-300">Check before posting</h3>
+          <p className="text-xs text-slate-400">Customers with {rules}. Change these rules in Settings.</p>
+        </div>
+        <Badge tone="amber">{rows.length} customers</Badge>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full">
+          <thead className="border-y border-slate-800 bg-slate-900/60">
+            <tr><Th>Customer</Th><Th>Code</Th><Th right>Total outstanding</Th><Th>Why</Th><Th right>Interest this run</Th></tr>
+          </thead>
+          <tbody className="divide-y divide-slate-800">
+            {rows.map(r => (
+              <tr key={r.stl} className="hover:bg-slate-800/40">
+                <Td className="text-slate-200">{r.name}</Td>
+                <Td className="font-medium text-brand-300">{r.stl}</Td>
+                <Td right className={r.small ? 'text-amber-300' : 'text-slate-300'}>{inr(r.outstanding)}</Td>
+                <Td className="text-xs">
+                  {r.small && <div className="text-amber-300">Outstanding ≤ {inr(maxOut)}</div>}
+                  {r.highRate.map(l => (
+                    <div key={l.Loan_No} className="text-rose-300">
+                      {l.Loan_No}: ₹{Math.round(r.dayRate(l) * 100) / 100} / lakh / day{l.Interest_Type === 'Per_Month' ? ` (₹${num(l.Interest_Per_Month_Per_Lakh)} / month)` : ''} on {inr(num(l.Outstand_Amount))}
+                    </div>
+                  ))}
+                </Td>
+                <Td right className="font-semibold text-hd">{inr(r.interest)}</Td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <label className="flex cursor-pointer items-center gap-2 border-t border-slate-800 px-4 py-3 text-sm text-slate-200">
+        <input type="checkbox" className="accent-brand-500" checked={reviewed} onChange={e => onReviewed(e.target.checked)} />
+        I have checked these customers — allow posting
+      </label>
     </Card>
   )
 }

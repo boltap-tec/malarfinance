@@ -1634,11 +1634,16 @@ export interface AppSettings {
   chitMultipleTakersPerMonth: boolean  // allow more than one member to take a chit in the same month
   chitPerMemberCommission: boolean     // use each member's own commission % when they take (instead of the chit-wide %)
   paymentNote: string                  // UPI / bank details appended to WhatsApp messages
+  // Interest-posting review list: customers shown for a check before a run.
+  // 0 turns a rule off.
+  reviewMaxOutstanding: number         // customer's total outstanding ≤ this (₹)
+  reviewMaxRatePerDay: number          // any loan's rate > this (₹ per lakh per day)
 }
 const SETTINGS_DEFAULTS: AppSettings = {
   postingAnyDate: false, dataLoadedDate: '', lastPostedDate: '',
   chitMultipleTakersPerMonth: false, chitPerMemberCommission: false,
   paymentNote: '',
+  reviewMaxOutstanding: 50000, reviewMaxRatePerDay: 70,
 }
 const SETTINGS_KEY = 'arul-finance:settings:v1'
 export function getSettings(): AppSettings {

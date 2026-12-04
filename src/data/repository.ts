@@ -1638,12 +1638,13 @@ export interface AppSettings {
   // 0 turns a rule off.
   reviewMaxOutstanding: number         // customer's total outstanding ≤ this (₹)
   reviewMaxRatePerDay: number          // any loan's rate > this (₹ per lakh per day)
+  reviewNoPartner: boolean             // any active loan with no referred partner
 }
 const SETTINGS_DEFAULTS: AppSettings = {
   postingAnyDate: false, dataLoadedDate: '', lastPostedDate: '',
   chitMultipleTakersPerMonth: false, chitPerMemberCommission: false,
   paymentNote: '',
-  reviewMaxOutstanding: 50000, reviewMaxRatePerDay: 70,
+  reviewMaxOutstanding: 50000, reviewMaxRatePerDay: 70, reviewNoPartner: true,
 }
 const SETTINGS_KEY = 'arul-finance:settings:v1'
 export function getSettings(): AppSettings {

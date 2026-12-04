@@ -35,6 +35,7 @@ export default function Settings() {
   const [reviewOut, setReviewOut] = useState(String(s0.reviewMaxOutstanding))
   const [reviewRate, setReviewRate] = useState(String(s0.reviewMaxRatePerDay))
   const [reviewSaved, setReviewSaved] = useState(false)
+  const [reviewNoPartner, setReviewNoPartner] = useState(s0.reviewNoPartner)
 
   function updateCats(kind: keyof LedgerCategories, next: string[]) {
     const updated = { ...cats, [kind]: next }
@@ -188,7 +189,7 @@ export default function Settings() {
           <div className="mt-4 border-t border-slate-800 pt-4">
             <span className="label">Check before posting</span>
             <p className="mt-0.5 mb-2 text-xs text-slate-500">
-              The Interest posting screen lists customers who match either rule, for you to check before you post. Set a rule to 0 to turn it off.
+              The Interest posting screen lists customers who match any rule, for you to check before you post. Set an amount to 0 (or untick) to turn that rule off.
             </p>
             <div className="grid grid-cols-2 gap-3">
               <label className="block">
@@ -200,7 +201,11 @@ export default function Settings() {
                 <input type="number" min={0} className="input mt-1" value={reviewRate} onChange={e => { setReviewRate(e.target.value); setReviewSaved(false) }} />
               </label>
             </div>
-            <button className="btn-ghost mt-3" onClick={() => { setSettings({ reviewMaxOutstanding: Math.max(0, num(reviewOut)), reviewMaxRatePerDay: Math.max(0, num(reviewRate)) }); setReviewSaved(true) }}>
+            <label className="mt-3 flex cursor-pointer items-center gap-2 text-sm text-slate-200">
+              <input type="checkbox" className="accent-brand-500" checked={reviewNoPartner} onChange={e => { setReviewNoPartner(e.target.checked); setReviewSaved(false) }} />
+              Active loan with no referred partner
+            </label>
+            <button className="btn-ghost mt-3" onClick={() => { setSettings({ reviewMaxOutstanding: Math.max(0, num(reviewOut)), reviewMaxRatePerDay: Math.max(0, num(reviewRate)), reviewNoPartner }); setReviewSaved(true) }}>
               {reviewSaved ? <><Check size={15} /> Saved</> : 'Save rules'}
             </button>
           </div>

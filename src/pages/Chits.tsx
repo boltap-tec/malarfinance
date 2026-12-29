@@ -1,11 +1,11 @@
 import { Fragment, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Boxes, Building2, Plus, HandCoins } from 'lucide-react'
+import { Boxes, Building2, ChevronDown, Plus, HandCoins } from 'lucide-react'
 import { repo, addInvestedChit } from '../data/repository'
 import { useApp, canEdit } from '../store/app'
 import { PageHeader, Card, StatCard, Badge, statusTone, Th, Td, EmptyState, Modal, Field, SearchInput } from '../components/ui'
 import { inr, fmtDate, num, monthName, mmYyyy, monthKey } from '../lib/format'
-import type { InvestedChit } from '../data/types'
+import type { InvestedChit, InvestedChitTrans } from '../data/types'
 
 const isTaken = (c: InvestedChit) => (c.Chit_Taken ?? '').toLowerCase() === 'yes'
 // Month label for when a chit was taken, e.g. "Nov 2024".
@@ -18,30 +18,55 @@ function isChitCompleted(c: InvestedChit): boolean {
   return total > 0 && (Number(c.No_Months_Completed) || 0) >= total
 }
 
-// Group chits by the month they started, newest month first. Chits without a
-// valid start date go last.
-function groupByStartMonth(rows: InvestedChit[]): { key: string; label: string; rows: InvestedChit[]; invested: number }[] {
-  const groups = new Map<string, InvestedChit[]>()
-  for (const c of rows) {
-    const key = mmYyyy(c.Chit_Started_Date) ?? ''
+// Payment periods are stored as "Sep-2026"; normalise to "09-2026" so months
+// sort by date. Numeric "09-2026" periods pass through; anything else is ''.
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+function periodToMmYyyy(period?: string): string {
+  const [m = '', y = ''] = String(period ?? '').trim().split(/[-\s]+/)
+  const i = /^\d+$/.test(m) ? Number(m) : MONTHS.indexOf(m.slice(0, 3).toLowerCase()) + 1
+  return i >= 1 && i <= 12 && /^\d{4}$/.test(y) ? `${String(i).padStart(2, '0')}-${y}` : ''
+}
+
+// One line in a month: a chit and the payment made for it that month.
+interface PaymentLine { chit: InvestedChit; pay?: InvestedChitTrans }
+interface PaymentMonth { key: string; label: string; lines: PaymentLine[]; chitCount: number; paid: number }
+
+// Every payment on the given chits, grouped by payment month, newest first. A chit
+// shows under each month it was paid; chits never paid go in a last group.
+function groupByPaymentMonth(chits: InvestedChit[]): PaymentMonth[] {
+  const groups = new Map<string, PaymentLine[]>()
+  const add = (key: string, line: PaymentLine) => {
     const g = groups.get(key)
-    if (g) g.push(c)
-    else groups.set(key, [c])
+    if (g) g.push(line)
+    else groups.set(key, [line])
   }
+  for (const chit of chits) {
+    const pays = repo.investedChitTrans(chit.Chit_ID).filter(t => t.Kind !== 'Receipt')
+    if (pays.length === 0) add('unpaid', { chit })
+    for (const pay of pays) {
+      add(periodToMmYyyy(pay.Month_Year) || mmYyyy(pay.Paid_Date ?? pay.Date) || 'undated', { chit, pay })
+    }
+  }
+  const order = (key: string) => key === 'unpaid' ? -2 : key === 'undated' ? -1 : monthKey(key)
   return [...groups]
-    .sort(([a], [b]) => monthKey(b) - monthKey(a))
-    .map(([key, rows]) => ({
+    .sort(([a], [b]) => order(b) - order(a))
+    .map(([key, lines]) => ({
       key,
-      label: key ? monthName(key) : 'No start date',
-      rows,
-      invested: rows.reduce((a, c) => a + repo.investedChitSummary(c.Chit_ID).invested, 0),
+      label: key === 'unpaid' ? 'No payments yet' : key === 'undated' ? 'No payment month' : monthName(key),
+      lines,
+      chitCount: new Set(lines.map(l => l.chit.Chit_ID)).size,
+      paid: lines.reduce((a, l) => a + num(l.pay?.Chit_This_Month_Amount), 0),
     }))
 }
 
 // One titled group (Running / Completed) of invested chits.
-function InvestedSection({ title, tone, rows, empty, className }: {
-  title: string; tone: string; rows: InvestedChit[]; empty?: string; className?: string
+function InvestedSection({ title, tone, rows, empty, className, expandAll }: {
+  title: string; tone: string; rows: InvestedChit[]; empty?: string; className?: string; expandAll?: boolean
 }) {
+  // The newest month starts open and older ones closed, until clicked. A search
+  // opens them all so every match shows.
+  const [toggled, setToggled] = useState<Record<string, boolean>>({})
+  const months = groupByPaymentMonth(rows)
   // Group totals shown in the header, jewel-loan style.
   const invested = rows.reduce((a, c) => a + repo.investedChitSummary(c.Chit_ID).invested, 0)
   const takenCount = rows.filter(isTaken).length
@@ -67,25 +92,35 @@ function InvestedSection({ title, tone, rows, empty, className }: {
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead className="border-b border-slate-800 bg-slate-900/60">
-                <tr><Th>Chit</Th><Th>Company</Th><Th>Started</Th><Th right>Pot value</Th><Th right>Invested</Th><Th right>Months</Th><Th>Last paid</Th><Th>Taken</Th><Th>Taken month</Th><Th right>Taken amount</Th><Th>Status</Th></tr>
+                <tr><Th>Chit</Th><Th>Company</Th><Th>Started</Th><Th right>Pot value</Th><Th right>Paid in month</Th><Th right>Total invested</Th><Th right>Months</Th><Th>Payment</Th><Th>Taken</Th><Th>Taken month</Th><Th right>Taken amount</Th><Th>Status</Th></tr>
               </thead>
               <tbody className="divide-y divide-slate-800">
-                {groupByStartMonth(rows).map((g) => (
+                {months.map((g, i) => {
+                  const open = expandAll || (toggled[g.key] ?? i === 0)
+                  return (
                   <Fragment key={g.key}>
                     <tr className="bg-slate-800/40">
-                      <td colSpan={11} className="px-3 py-2">
-                        <div className="flex flex-wrap items-center gap-x-3 text-xs text-slate-400">
+                      <td colSpan={12} className="p-0">
+                        <button
+                          type="button"
+                          aria-expanded={open}
+                          disabled={expandAll}
+                          onClick={() => setToggled(t => ({ ...t, [g.key]: !open }))}
+                          className="flex w-full flex-wrap items-center gap-x-3 px-3 py-2 text-left text-xs text-slate-400"
+                        >
+                          <ChevronDown size={16} className={`transition-transform ${open ? '' : '-rotate-90'}`} />
                           <span className="text-sm font-semibold text-slate-200">{g.label}</span>
-                          <span>{g.rows.length} {g.rows.length === 1 ? 'chit' : 'chits'}</span>
-                          <span>Invested <span className="font-semibold text-emerald-300 tabular-nums">{inr(g.invested)}</span></span>
-                        </div>
+                          <span>{g.chitCount} {g.chitCount === 1 ? 'chit' : 'chits'}</span>
+                          {g.key !== 'unpaid' && <span>Paid <span className="font-semibold text-emerald-300 tabular-nums">{inr(g.paid)}</span></span>}
+                        </button>
                       </td>
                     </tr>
-                    {g.rows.map((c) => {
+                    {open && g.lines.map(({ chit: c, pay }) => {
                       const s = repo.investedChitSummary(c.Chit_ID)
                       const taken = isTaken(c)
+                      const paidOn = pay?.Paid_Date ?? pay?.Date
                       return (
-                        <tr key={c.Chit_ID} className="hover:bg-slate-800/40">
+                        <tr key={pay?.ID ?? c.Chit_ID} className="hover:bg-slate-800/40">
                           <Td>
                             <Link to={`/chits/invested/${encodeURIComponent(c.Chit_ID)}`} className="font-medium text-brand-300 hover:underline">
                               {c.Chit_Name ?? c.Chit_ID}
@@ -95,9 +130,10 @@ function InvestedSection({ title, tone, rows, empty, className }: {
                           <Td className="text-slate-300"><span className="flex items-center gap-1.5"><Building2 size={14} className="text-slate-500" />{c.Chit_Invested_Company}</span></Td>
                           <Td className="text-slate-400">{fmtDate(c.Chit_Started_Date)}</Td>
                           <Td right className="text-hd">{inr(num(c.Total_Amount_Chit))}</Td>
-                          <Td right className="text-emerald-400">{inr(s.invested)}</Td>
+                          <Td right className="font-semibold text-emerald-400">{pay ? inr(num(pay.Chit_This_Month_Amount)) : '—'}</Td>
+                          <Td right className="text-slate-300">{inr(s.invested)}</Td>
                           <Td right className="text-slate-300">{num(c.No_Months_Completed)}/{num(c.No_Months)}</Td>
-                          <Td className="text-slate-400 whitespace-nowrap">{s.lastPaidPeriod ? (s.lastPaidMonthCount ? `#${s.lastPaidMonthCount} · ${s.lastPaidPeriod}` : s.lastPaidPeriod) : '—'}</Td>
+                          <Td className="text-slate-400 whitespace-nowrap">{pay ? [num(pay.Month_Count) ? `#${num(pay.Month_Count)}` : '', paidOn ? fmtDate(paidOn) : ''].filter(Boolean).join(' · ') || '—' : '—'}</Td>
                           <Td><Badge tone={taken ? 'green' : 'slate'}>{taken ? 'Taken' : 'Not taken'}</Badge></Td>
                           <Td className="text-slate-400 whitespace-nowrap">{taken ? takenMonth(c) : '—'}</Td>
                           <Td right className={taken ? 'text-emerald-300' : 'text-slate-500'}>{taken && num(c.Chit_Taken_Amount) ? inr(num(c.Chit_Taken_Amount)) : '—'}</Td>
@@ -106,7 +142,8 @@ function InvestedSection({ title, tone, rows, empty, className }: {
                       )
                     })}
                   </Fragment>
-                ))}
+                  )
+                })}
               </tbody>
             </table>
           </div>
@@ -178,8 +215,8 @@ export default function Chits() {
             <EmptyState title="No matching chits" hint="Try a different search." />
           ) : (
             <>
-              <InvestedSection title="Running" tone="text-emerald-400" rows={running} empty="No running chits." />
-              {completed.length > 0 && <InvestedSection title="Completed" tone="text-slate-400" rows={completed} className="mt-8" />}
+              <InvestedSection title="Running" tone="text-emerald-400" rows={running} empty="No running chits." expandAll={!!q.trim()} />
+              {completed.length > 0 && <InvestedSection title="Completed" tone="text-slate-400" rows={completed} className="mt-8" expandAll={!!q.trim()} />}
             </>
           )}
         </>

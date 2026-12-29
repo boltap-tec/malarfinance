@@ -1,10 +1,10 @@
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Boxes, Building2, Plus, HandCoins } from 'lucide-react'
 import { repo, addInvestedChit } from '../data/repository'
 import { useApp, canEdit } from '../store/app'
 import { PageHeader, Card, StatCard, Badge, statusTone, Th, Td, EmptyState, Modal, Field, SearchInput } from '../components/ui'
-import { inr, fmtDate, num, monthName, mmYyyy } from '../lib/format'
+import { inr, fmtDate, num, monthName, mmYyyy, monthKey } from '../lib/format'
 import type { InvestedChit } from '../data/types'
 
 const isTaken = (c: InvestedChit) => (c.Chit_Taken ?? '').toLowerCase() === 'yes'
@@ -16,6 +16,26 @@ function isChitCompleted(c: InvestedChit): boolean {
   if ((c.Chit_Status ?? '').toLowerCase() === 'completed') return true
   const total = Number(c.No_Months) || 0
   return total > 0 && (Number(c.No_Months_Completed) || 0) >= total
+}
+
+// Group chits by the month they started, newest month first. Chits without a
+// valid start date go last.
+function groupByStartMonth(rows: InvestedChit[]): { key: string; label: string; rows: InvestedChit[]; invested: number }[] {
+  const groups = new Map<string, InvestedChit[]>()
+  for (const c of rows) {
+    const key = mmYyyy(c.Chit_Started_Date) ?? ''
+    const g = groups.get(key)
+    if (g) g.push(c)
+    else groups.set(key, [c])
+  }
+  return [...groups]
+    .sort(([a], [b]) => monthKey(b) - monthKey(a))
+    .map(([key, rows]) => ({
+      key,
+      label: key ? monthName(key) : 'No start date',
+      rows,
+      invested: rows.reduce((a, c) => a + repo.investedChitSummary(c.Chit_ID).invested, 0),
+    }))
 }
 
 // One titled group (Running / Completed) of invested chits.
@@ -50,30 +70,43 @@ function InvestedSection({ title, tone, rows, empty, className }: {
                 <tr><Th>Chit</Th><Th>Company</Th><Th>Started</Th><Th right>Pot value</Th><Th right>Invested</Th><Th right>Months</Th><Th>Last paid</Th><Th>Taken</Th><Th>Taken month</Th><Th right>Taken amount</Th><Th>Status</Th></tr>
               </thead>
               <tbody className="divide-y divide-slate-800">
-                {rows.map((c) => {
-                  const s = repo.investedChitSummary(c.Chit_ID)
-                  const taken = isTaken(c)
-                  return (
-                    <tr key={c.Chit_ID} className="hover:bg-slate-800/40">
-                      <Td>
-                        <Link to={`/chits/invested/${encodeURIComponent(c.Chit_ID)}`} className="font-medium text-brand-300 hover:underline">
-                          {c.Chit_Name ?? c.Chit_ID}
-                        </Link>
-                        <p className="text-xs text-slate-500">{c.Chit_Invested_By}</p>
-                      </Td>
-                      <Td className="text-slate-300"><span className="flex items-center gap-1.5"><Building2 size={14} className="text-slate-500" />{c.Chit_Invested_Company}</span></Td>
-                      <Td className="text-slate-400">{fmtDate(c.Chit_Started_Date)}</Td>
-                      <Td right className="text-hd">{inr(num(c.Total_Amount_Chit))}</Td>
-                      <Td right className="text-emerald-400">{inr(s.invested)}</Td>
-                      <Td right className="text-slate-300">{num(c.No_Months_Completed)}/{num(c.No_Months)}</Td>
-                      <Td className="text-slate-400 whitespace-nowrap">{s.lastPaidPeriod ? (s.lastPaidMonthCount ? `#${s.lastPaidMonthCount} · ${s.lastPaidPeriod}` : s.lastPaidPeriod) : '—'}</Td>
-                      <Td><Badge tone={taken ? 'green' : 'slate'}>{taken ? 'Taken' : 'Not taken'}</Badge></Td>
-                      <Td className="text-slate-400 whitespace-nowrap">{taken ? takenMonth(c) : '—'}</Td>
-                      <Td right className={taken ? 'text-emerald-300' : 'text-slate-500'}>{taken && num(c.Chit_Taken_Amount) ? inr(num(c.Chit_Taken_Amount)) : '—'}</Td>
-                      <Td><Badge tone={statusTone(c.Chit_Status)}>{c.Chit_Status ?? '—'}</Badge></Td>
+                {groupByStartMonth(rows).map((g) => (
+                  <Fragment key={g.key}>
+                    <tr className="bg-slate-800/40">
+                      <td colSpan={11} className="px-3 py-2">
+                        <div className="flex flex-wrap items-center gap-x-3 text-xs text-slate-400">
+                          <span className="text-sm font-semibold text-slate-200">{g.label}</span>
+                          <span>{g.rows.length} {g.rows.length === 1 ? 'chit' : 'chits'}</span>
+                          <span>Invested <span className="font-semibold text-emerald-300 tabular-nums">{inr(g.invested)}</span></span>
+                        </div>
+                      </td>
                     </tr>
-                  )
-                })}
+                    {g.rows.map((c) => {
+                      const s = repo.investedChitSummary(c.Chit_ID)
+                      const taken = isTaken(c)
+                      return (
+                        <tr key={c.Chit_ID} className="hover:bg-slate-800/40">
+                          <Td>
+                            <Link to={`/chits/invested/${encodeURIComponent(c.Chit_ID)}`} className="font-medium text-brand-300 hover:underline">
+                              {c.Chit_Name ?? c.Chit_ID}
+                            </Link>
+                            <p className="text-xs text-slate-500">{c.Chit_Invested_By}</p>
+                          </Td>
+                          <Td className="text-slate-300"><span className="flex items-center gap-1.5"><Building2 size={14} className="text-slate-500" />{c.Chit_Invested_Company}</span></Td>
+                          <Td className="text-slate-400">{fmtDate(c.Chit_Started_Date)}</Td>
+                          <Td right className="text-hd">{inr(num(c.Total_Amount_Chit))}</Td>
+                          <Td right className="text-emerald-400">{inr(s.invested)}</Td>
+                          <Td right className="text-slate-300">{num(c.No_Months_Completed)}/{num(c.No_Months)}</Td>
+                          <Td className="text-slate-400 whitespace-nowrap">{s.lastPaidPeriod ? (s.lastPaidMonthCount ? `#${s.lastPaidMonthCount} · ${s.lastPaidPeriod}` : s.lastPaidPeriod) : '—'}</Td>
+                          <Td><Badge tone={taken ? 'green' : 'slate'}>{taken ? 'Taken' : 'Not taken'}</Badge></Td>
+                          <Td className="text-slate-400 whitespace-nowrap">{taken ? takenMonth(c) : '—'}</Td>
+                          <Td right className={taken ? 'text-emerald-300' : 'text-slate-500'}>{taken && num(c.Chit_Taken_Amount) ? inr(num(c.Chit_Taken_Amount)) : '—'}</Td>
+                          <Td><Badge tone={statusTone(c.Chit_Status)}>{c.Chit_Status ?? '—'}</Badge></Td>
+                        </tr>
+                      )
+                    })}
+                  </Fragment>
+                ))}
               </tbody>
             </table>
           </div>

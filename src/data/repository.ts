@@ -14,6 +14,8 @@ import type {
   JewelLoan, JewelPhoto, ExpectedAmount,
 } from './types'
 
+import { mmYyyy, periodToMmYyyy } from '../lib/format'
+
 const STORAGE_KEY = 'arul-finance:data:v1'
 
 function fromSeed(): Dataset {
@@ -2987,6 +2989,120 @@ export async function recordInvestedTake(inp: InvestedTakeInput): Promise<void> 
     Chit_Taken: 'Yes', Chit_Taken_Amount: num(inp.amount), Chit_Taken_Date: inp.date,
   })
   writeLog({ Action: 'create', Entity: 'Invested_Chit_Trans', Entity_Label: `${chit.Chit_Name} · taken · received ${inrFmt(num(inp.amount))}`, After: row })
+  persist()
+}
+
+// The month ("09-2026") an invested-chit line belongs to, '' when it has none.
+export const investedLineMonth = (t: InvestedChitTrans): string =>
+  periodToMmYyyy(t.Month_Year) || mmYyyy(t.Paid_Date ?? t.Date) || ''
+
+// Add one blank (₹0) line for a month to each given chit, so the amounts can be
+// filled in afterwards. Chits that already have a line that month, or whose
+// months are all recorded, are skipped. Returns how many lines were added.
+export async function createInvestedMonthLines(chitIds: string[], date: string): Promise<number> {
+  const d = new Date(date)
+  const key = mmYyyy(date)
+  if (!key) return 0
+  const monthYear = `${d.toLocaleString('en-US', { month: 'short' })}-${d.getFullYear()}`
+  const rows: InvestedChitTrans[] = []
+  for (const chitId of new Set(chitIds)) {
+    const chit = (db.Invested_Chit ?? []).find(c => c.Chit_ID === chitId)
+    if (!chit) continue
+    const pays = (db.Invested_Chit_Trans ?? []).filter(t => t.Chit_ID === chitId && t.Kind !== 'Receipt')
+    if (pays.some(t => investedLineMonth(t) === key)) continue
+    const month = pays.reduce((m, t) => Math.max(m, num(t.Month_Count)), 0) + 1
+    const total = num(chit.No_Months)
+    if (total > 0 && month > total) continue
+    rows.push({
+      ID: `${chitId}-${monthYear}`,
+      Chit_ID: chitId, Chit_Invested_By: chit.Chit_Invested_By,
+      Chit_Invested_Company: chit.Chit_Invested_Company,
+      Chit_Invested_Company_Address: chit.Chit_Invested_Company_Address,
+      Total_Amount_Chit: chit.Total_Amount_Chit, No_Months: chit.No_Months,
+      Chit_Started_Date: chit.Chit_Started_Date, Month_Count: month,
+      Chit_This_Month_Amount: 0, Date: date, Month_Year: monthYear,
+      Chit_Taken: chit.Chit_Taken, Chit_Name: chit.Chit_Name,
+      Chit_Status: total > 0 && month >= total ? 'Completed' : 'Active',
+      Kind: 'Payment',
+    })
+  }
+  if (!rows.length) return 0
+  db.Invested_Chit_Trans = [...(db.Invested_Chit_Trans ?? []), ...rows]
+  await sInsert('Invested_Chit_Trans', rows)
+  await Promise.all(rows.map(t => updateInvestedChit(t.Chit_ID, { No_Months_Completed: t.Month_Count, Chit_Status: t.Chit_Status })))
+  writeLog({ Action: 'create', Entity: 'Invested_Chit_Trans', Entity_Label: `${monthYear} · lines for ${rows.length} chits`, After: rows })
+  persist()
+  return rows.length
+}
+
+// Change the amount paid on one monthly line, and roll the difference up.
+export async function updateInvestedLineAmount(lineId: string, amount: number): Promise<void> {
+  const row = (db.Invested_Chit_Trans ?? []).find(t => t.ID === lineId)
+  if (!row || row.Kind === 'Receipt') return
+  const delta = num(amount) - num(row.Chit_This_Month_Amount)
+  if (!delta) return
+  const patch: Partial<InvestedChitTrans> = { Chit_This_Month_Amount: num(amount), Paid_Date: row.Paid_Date ?? row.Date }
+  db.Invested_Chit_Trans = (db.Invested_Chit_Trans ?? []).map(t => t.ID === lineId ? { ...t, ...patch } : t)
+  const chit = (db.Invested_Chit ?? []).find(c => c.Chit_ID === row.Chit_ID)
+  await Promise.all([
+    sUpdate('Invested_Chit_Trans', lineId, patch),
+    chit && updateInvestedChit(chit.Chit_ID, { Total_Amount_Invested_Till_Now: num(chit.Total_Amount_Invested_Till_Now) + delta }),
+  ])
+  writeLog({ Action: 'update', Entity: 'Invested_Chit_Trans', Entity_Label: `${row.Chit_Name} · month ${num(row.Month_Count)} · ${inrFmt(num(amount))}`, Before: row, After: { ...row, ...patch } })
+  persist()
+}
+
+// A line can be removed only while it is blank and is the chit's latest month,
+// i.e. one just created by mistake.
+export function canRemoveInvestedLine(t: InvestedChitTrans): boolean {
+  if (t.Kind === 'Receipt' || num(t.Chit_This_Month_Amount) !== 0) return false
+  return !(db.Invested_Chit_Trans ?? []).some(o => o.Chit_ID === t.Chit_ID && o.Kind !== 'Receipt' && num(o.Month_Count) > num(t.Month_Count))
+}
+
+export async function removeInvestedLine(lineId: string): Promise<void> {
+  const row = (db.Invested_Chit_Trans ?? []).find(t => t.ID === lineId)
+  if (!row || !canRemoveInvestedLine(row)) return
+  db.Invested_Chit_Trans = (db.Invested_Chit_Trans ?? []).filter(t => t.ID !== lineId)
+  const last = (db.Invested_Chit_Trans ?? []).filter(t => t.Chit_ID === row.Chit_ID && t.Kind !== 'Receipt')
+    .reduce((m, t) => Math.max(m, num(t.Month_Count)), 0)
+  const total = num(row.No_Months)
+  await sDelete('Invested_Chit_Trans', lineId)
+  await updateInvestedChit(row.Chit_ID, { No_Months_Completed: last, Chit_Status: total > 0 && last >= total ? 'Completed' : 'Active' })
+  writeLog({ Action: 'delete', Entity: 'Invested_Chit_Trans', Entity_Label: `${row.Chit_Name} · month ${num(row.Month_Count)} · blank line`, Before: row })
+  persist()
+}
+
+// Set whether a chit is taken, with the amount received and its date. Keeps the
+// chit's receipt line in step: added or updated when there is an amount, removed
+// when the chit goes back to not taken.
+export async function setInvestedTaken(chitId: string, inp: { taken: boolean; amount: number; date?: string }): Promise<void> {
+  const chit = (db.Invested_Chit ?? []).find(c => c.Chit_ID === chitId)
+  if (!chit) return
+  const receipts = (db.Invested_Chit_Trans ?? []).filter(t => t.Chit_ID === chitId && t.Kind === 'Receipt')
+  if (inp.taken && !receipts.length && inp.amount > 0 && inp.date) {
+    await recordInvestedTake({ chitId, amount: inp.amount, date: inp.date })
+    return
+  }
+  // null (not undefined) so the database columns are really cleared.
+  const patch = (inp.taken
+    ? { Chit_Taken: 'Yes', Chit_Taken_Amount: inp.amount || null, Chit_Taken_Date: inp.date || null }
+    : { Chit_Taken: 'No', Chit_Taken_Amount: null, Chit_Taken_Date: null }) as unknown as Partial<InvestedChit>
+  if (!inp.taken) {
+    const ids = new Set(receipts.map(t => t.ID))
+    db.Invested_Chit_Trans = (db.Invested_Chit_Trans ?? []).filter(t => !ids.has(t.ID))
+    for (const id of ids) await sDelete('Invested_Chit_Trans', id)
+  } else if (receipts.length === 1 && inp.date) {
+    const d = new Date(inp.date)
+    const rp: Partial<InvestedChitTrans> = {
+      Chit_This_Month_Amount: inp.amount, Date: inp.date, Paid_Date: inp.date,
+      Month_Year: `${d.toLocaleString('en-US', { month: 'short' })}-${d.getFullYear()}`,
+    }
+    const id = receipts[0].ID
+    db.Invested_Chit_Trans = (db.Invested_Chit_Trans ?? []).map(t => t.ID === id ? { ...t, ...rp } : t)
+    await sUpdate('Invested_Chit_Trans', id, rp)
+  }
+  await updateInvestedChit(chitId, patch)
+  writeLog({ Action: 'update', Entity: 'Invested_Chit', Entity_Label: `${chit.Chit_Name} · ${inp.taken ? 'taken' : 'not taken'}`, Before: { chit, receipts }, After: { ...chit, ...patch } })
   persist()
 }
 

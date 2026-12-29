@@ -72,6 +72,15 @@ export const mmYyyy = (d?: string | Date | null): string | undefined => {
   return `${String(dt.getMonth() + 1).padStart(2, '0')}-${dt.getFullYear()}`
 }
 
+// Payment periods are stored as "Sep-2026"; normalise to "09-2026" so months
+// sort by date. Numeric "09-2026" periods pass through; anything else is ''.
+const PERIOD_MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+export function periodToMmYyyy(period?: string): string {
+  const [m = '', y = ''] = String(period ?? '').trim().split(/[-\s]+/)
+  const i = /^\d+$/.test(m) ? Number(m) : PERIOD_MONTHS.indexOf(m.slice(0, 3).toLowerCase()) + 1
+  return i >= 1 && i <= 12 && /^\d{4}$/.test(y) ? `${String(i).padStart(2, '0')}-${y}` : ''
+}
+
 // Sortable key from a "MM-YYYY" month label (e.g. "08-2025" -> 202508).
 export const monthKey = (m: unknown): number => {
   const [mm, yy] = String(m ?? '').split('-')
